@@ -3,6 +3,12 @@
 Versienummer staat rechtsboven in de app. Nieuwe functie = tweede cijfer omhoog, reparatie = derde cijfer.
 Elke versie heeft een git-tag (`v1.3.0` enz.), zodat je altijd terug kunt naar een vorige versie.
 
+## 1.7.0 — 2026-12-03
+- Epicor-export inlezen: "Job toevoegen" neemt nu ook de BAQ-export (.xlsx) met het zaagmateriaal van alle open jobs. Een job die al geladen was (ook via PDF) wordt vervangen. De PDF/foto-route blijft.
+- Elke materiaalregel is één stuk (geen gok meer op stuks per product). Vaste hoeveelheid per job: één stuk van die lengte, met de melding "vaste hoeveelheid per job – controleren". Andere eenheid dan M: regel overgeslagen met melding.
+- Verstek uit MfgComment en omschrijving, voor beide routes gelijk: º en "45 graden", 1-zijdig/eenzijdig, trapezium, parallellogram (= ruit), "1x 45°" (één kant), "2x 90°" (haaks), posities (POS 6, P15, p1022x45° = p102 + 2x45°). Overige tekst als notitie bij de regel; de opmerking bij de bewerking als notitie bij de job.
+- Andere hoek dan 45° zonder "tov brede/smalle zijde": vorm onzeker (conventie nog niet bevestigd).
+
 ## 1.6.0 — 2026-11-21
 - Camera met kader: op telefoon/tablet vraagt "Job toevoegen" camera of bestand. De camera toont een vast A4-kader (draait mee met het scherm) met rode hoeken; leg de job erin en druk op de knop. De foto wordt bijgesneden tot het kader, zodat de herkenning alleen het papier krijgt.
 - Op Android (Chrome) maakt de camera een echte foto op volle resolutie; op iPad/iPhone een beeld uit de video. Lampknop waar het apparaat dat ondersteunt.

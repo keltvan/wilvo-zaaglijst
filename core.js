@@ -63,15 +63,8 @@ export function parseJob(rawLines, fileName = '') {
     }
     const qty = num(m[3]);
     const seq = (line.slice(0, m.index + 1).match(/(\d+)\D*$/) || [])[1] || '?';
-    const r = { seq, part: m[1], desc, qty, ...fixNumbers(qty, m[4], m[5]) };
-    const mmPer = r.mmPer;
-    r.mitre = MITRE.test(desc);
-    r.cut = r.mitre ? cutShape(desc) : null;
-    const bar = num((desc.match(/L\s*=\s*(\d+(?:[.,]\d+)?)/) || [])[1]);
-    r.barHint = bar >= 2000 ? bar : bar >= 3 && bar <= 24 ? bar * 1000 : null; // mm, or metres (L=12)
-    const dim = desc.match(/(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:[.,]\d+)?)/i);
-    r.height = dim ? num(dim[1]) : null;
-    Object.assign(r, guessPieces(mmPer, textLens));
+    const r = deriveRow({ seq, part: m[1], desc, qty, ...fixNumbers(qty, m[4], m[5]) }, desc);
+    Object.assign(r, guessPieces(r.mmPer, textLens));
     rows.push(r);
   });
   if (!rows.length) warnings.push('Geen zaagmateriaal (MM/M) gevonden.');
@@ -87,6 +80,80 @@ export function parseJob(rawLines, fileName = '') {
   return { job, product, rows, warnings, notes };
 }
 
+// Same derivation for every route (PDF/photo and Epicor): positions, mitre and cut shape, bar length, profile height.
+// text = everything known about the row (description, and in Epicor also the MfgComment).
+export function deriveRow(r, text) {
+  const { rest, pos } = takePositions(normText(text));
+  const angles = [...rest.matchAll(/(\d+(?:[.,]\d+)?)\s*°/g)].map(m => num(m[1]));
+  r.pos = pos;
+  r.mitre = MITRE.test(rest) && !(angles.length && angles.every(a => a === 90)); // "2x 90°" = haaks
+  r.cut = r.mitre ? cutShape(rest) : null;
+  const bar = num((rest.match(/L\s*=\s*(\d+(?:[.,]\d+)?)/) || [])[1]);
+  r.barHint = bar >= 2000 ? bar : bar >= 3 && bar <= 24 ? bar * 1000 : null; // mm, or metres (L=12)
+  const dim = rest.match(DIMS);
+  r.height = dim ? num(dim[1]) : null;
+  return r;
+}
+
+// "45º" (ordinal sign) and "45 graden" -> "45°"
+const normText = s => String(s ?? '').replace(/[º˚]/g, '°').replace(/(\d+(?:[.,]\d+)?)\s*graden\b/gi, '$1°');
+
+// Position numbers ("POS 6", "P15", "p101", "40226446846p107") are not sizes or counts. Glued to a count: "p1022x45°" = p102 + 2x45°.
+export function takePositions(text) {
+  const pos = [];
+  const rest = text
+    .replace(/(?<!\p{L})(?:pos\.?\s*|p)(\d+?)(\d\s*x\s*\d+(?:[.,]\d+)?\s*°)/giu, (_, p, cnt) => { pos.push('P' + p); return ' ' + cnt; })
+    .replace(/(?<!\p{L})(?:pos\.?\s*|p\s?)(\d{1,4})\b/giu, (_, p) => { pos.push('P' + p); return ' '; });
+  return { rest, pos };
+}
+
+// Words the cut parser understands; a comment with any other word is shown as a note ("Let op niet met overmaat zagen!").
+const KNOWN = new Set(('verstek verstekzagen onder zagen zaag ruitvorm ruit trapezium trapeze trapezevorm trapeziumvorm '
+  + 'tov t o v brede smalle zijde zijden aan een zijdig eenzijdig haaks en beide kanten kant zie volgens tekening x parallellogram').split(' '));
+export function commentNote(comment) {
+  const text = takePositions(normText(comment)).rest.replace(/\s+/g, ' ').trim();
+  const words = text.toLowerCase().match(/\p{L}+/gu) || [];
+  return words.some(w => !KNOWN.has(w)) ? text : '';
+}
+
+// Epicor BAQ export / REST: one row per JobMtl line. Columns by position (the export headers are Epicor labels and
+// appear twice) or, for REST rows, by Table_Field name.
+export const BAQ_COLS = ['JobHead_JobNum', 'JobHead_PartNum', 'JobHead_PartDescription', 'JobHead_ProdQty', 'JobHead_CommentText',
+  'JobAsmbl_AssemblySeq', 'JobAsmbl_RequiredQty', 'JobMtl_MtlSeq', 'JobMtl_PartNum', 'JobMtl_Description', 'JobMtl_QtyPer',
+  'JobMtl_RequiredQty', 'JobMtl_FixedQty', 'JobMtl_IUM', 'JobMtl_MfgComment', 'JobOper_OprSeq', 'JobOper_CommentText', 'Part_ClassID'];
+
+export function jobsFromBaq(table) {
+  let rows = table;
+  if (Array.isArray(table[0])) {
+    const h = table[0];
+    if (h.length !== BAQ_COLS.length || String(h[0]).trim() !== 'Job')
+      throw new Error(`Dit is niet de zaaglijst-export uit Epicor: verwacht ${BAQ_COLS.length} kolommen met als eerste "Job", gevonden ${h.length} kolommen met als eerste "${h[0] ?? ''}".`);
+    rows = table.slice(1).map(r => Object.fromEntries(BAQ_COLS.map((k, i) => [k, r[i] ?? ''])));
+  }
+  const str = v => String(v ?? '').trim(), jobs = new Map();
+  for (const x of rows) {
+    const id = str(x.JobHead_JobNum);
+    if (!id) continue;
+    let j = jobs.get(id);
+    if (!j) jobs.set(id, j = { job: id, product: str(x.JobHead_PartDescription), rows: [], warnings: [], notes: [], source: 'epicor' });
+    const asm = num(x.JobAsmbl_AssemblySeq || 0), seq = asm ? `${asm}/${str(x.JobMtl_MtlSeq)}` : str(x.JobMtl_MtlSeq);
+    const oper = str(x.JobOper_CommentText).replace(/\*{3,}/g, ' ').replace(/\s+/g, ' ').trim(); // applies to several rows: shown, never applied
+    if (oper && !j.notes.includes(oper)) j.notes.push(oper);
+    if (str(x.JobMtl_IUM).toUpperCase() !== 'M') { j.warnings.push(`Seq ${seq}: eenheid "${str(x.JobMtl_IUM)}" in plaats van M, overgeslagen`); continue; }
+    const fixed = /^(true|1)$/i.test(str(x.JobMtl_FixedQty));
+    const desc = str(x.JobMtl_Description), comment = str(x.JobMtl_MfgComment);
+    // each MtlSeq is one piece; QtyPer in M -> mm. Fixed qty = per job: one piece of that length, not qty x QtyPer
+    const r = { seq, part: str(x.JobMtl_PartNum), desc, comment, qty: fixed ? 1 : num(x.JobAsmbl_RequiredQty || 0),
+      mmPer: Math.round(num(x.JobMtl_QtyPer || 0) * 1e6) / 1e3, totalM: num(x.JobMtl_RequiredQty || 0),
+      check: true, repaired: false, perProduct: 1, source: 'epicor', fixed };
+    deriveRow(r, `${desc} ${comment}`);
+    r.note = commentNote(comment);
+    if (fixed) j.warnings.push(`Seq ${seq}: vaste hoeveelheid per job – controleren (${r.totalM} m)`);
+    j.rows.push(r);
+  }
+  return [...jobs.values()];
+}
+
 // Any angled cut ("2x 25° ruitvorm"), not only the word verstek. VERSTEK also catches OCR of handwriting
 // (Uersteh, verstck) but not "versteviging".
 const VERSTEK = /\b[vu]erst[eaco][kh]\w*/gi;
@@ -100,19 +167,24 @@ const DIMS = /(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:[.,]\d+)?)(?![\d.,]*\s*°)/i;
 //   a: [left, right] angles; shape: 'ruit' (ends parallel) | 'trapeze' (ends mirrored) | null (unknown -> counted square);
 //   d: profile size the slant runs across; sure: false when shape or side was assumed.
 export function cutShape(desc) {
-  desc = desc.replace(VERSTEK, 'verstek'); // OCR of handwriting
+  desc = takePositions(normText(desc)).rest.replace(VERSTEK, 'verstek'); // OCR of handwriting
   const pairs = [...desc.matchAll(/(\d)\s*x\s*(\d+(?:[.,]\d+)?)\s*°/gi)].flatMap(m => Array(+m[1]).fill(num(m[2])));
   const one = num((desc.match(/(\d+(?:[.,]\d+)?)\s*°/) || [])[1]);
   // CAD seq "2x 25° aan een zijde": one end 25°, other end square. Handwritten "(1x)" = one end, "(2x)" = both.
-  const oneEnd = /aan een zijde|\(\s*1\s*x\s*\)/i.test(desc);
-  const a = oneEnd ? [one, 0] : pairs.length === 2 ? pairs : [one, one];
+  const oneEnd = /aan een zijde|\(\s*1\s*x\s*\)|\b1[\s-]?zijdig|\beenzijdig/i.test(desc);
+  // 90° is a square end (no slant)
+  const a = (oneEnd ? [one, 0] : pairs.length === 2 ? pairs : pairs.length === 1 ? [pairs[0], 0] : [one, one]).map(x => x === 90 ? 0 : x);
   const dims = (desc.match(DIMS) || []).slice(1).map(num);
-  const big = /tov smalle zijde/i.test(desc), small = /tov brede zijde/i.test(desc);
+  const big = /t\.?o\.?v\.? smalle zijde/i.test(desc), small = /t\.?o\.?v\.? brede zijde/i.test(desc);
   const d = dims.length ? (big ? Math.max(...dims) : Math.min(...dims)) : 0; // unknown side: smaller saving = safe side
-  let shape = /ruit/i.test(desc) ? 'ruit' : /trapez/i.test(desc) || oneEnd ? 'trapeze' : null;
-  let sure = !!shape && (big || small || dims[0] === dims[1]);
-  if (!shape && /verstek/i.test(desc)) { shape = 'trapeze'; sure = false; } // classic frame mitre, assumed
-  if (!(a[0] < 90 && a[1] < 90)) shape = null;
+  let shape = /ruit|parallellogram/i.test(desc) ? 'ruit' : /trapez/i.test(desc) || oneEnd || pairs.length === 1 ? 'trapeze' : null;
+  // without "tov ... zijde" only a 45° cut on a square profile is certain: other angles depend on a convention
+  // (from square or saw-table angle) that is not confirmed yet
+  let sure = !!shape && (big || small || (dims[0] === dims[1] && a.every(x => x === 0 || x === 45)));
+  // "verstek" or bare angles ("2x 45°") without a shape word: classic frame mitre, assumed. With equal angles ruit and
+  // trapezium nest the same, so the assumption only matters for unequal ends.
+  if (!shape && (/verstek/i.test(desc) || one)) { shape = 'trapeze'; sure = false; }
+  if (!(a[0] < 90 && a[1] < 90) || a.every(x => x === 0)) shape = null;
   // d = 0: profile size not in the text; the shape is kept, nesting waits until the size is filled in per profile
   return { a, shape, d, sure: sure && !!shape && d > 0 };
 }

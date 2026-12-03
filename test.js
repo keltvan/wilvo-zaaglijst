@@ -110,6 +110,82 @@ assert.equal(cutBars([p(6500)], { bar: 6000 }).tooLong.length, 1);
   assert.ok(r.x > 0 && r.x + r.w <= 1200);
 }
 
+// Epicor BAQ export: made-up jobs and parts, the notation forms of the real export
+{
+  const { jobsFromBaq, BAQ_COLS } = await import('./core.js');
+  const H = ['Job', 'Part', 'Description', 'Prod. Qty', 'Resolution Comment', 'Asm', 'Required Qty', 'Mtl', 'Part', 'Desc',
+    'Qty/Parent', 'Required Qty', 'Fixed Qty', 'U/M', 'MfgComment', 'Operation', 'CommentText', 'ClassID'];
+  const row = (job, asm, req, mtl, part, desc, qtyPer, reqM, comment, { fixed = 'False', um = 'M', oper = '' } = {}) =>
+    [job, 'PRODUCT-1', 'Testframe', '5', '', String(asm), String(req), String(mtl), part, desc, String(qtyPer), String(reqM), fixed, um, comment, '10', oper, 'PMRM'];
+  const T = [H,
+    row('90000001', 0, 5, 10, 'XK10005004L12', 'S355 Koker 100x 50x4 mm L=12', 0.937, 4.69, '2x 25° ruitvorm  tov brede zijde', { oper: 'Zagen volgens stamblad.\r\n\r\n*****\r\nSaw according to trunk sheet.' }),
+    row('90000001', 0, 5, 20, 'XK04004002', 'Koker 40x 40x 2', 0.5, 2.5, '2x 45º'),
+    row('90000001', 1, 10, 30, 'XK04004002', 'Koker 40x 40x 2', 0.3, 3, 'p1022x45°'),
+    row('90000001', 0, 5, 40, 'XK04004002', 'Koker 40x 40x 2', 0.2, 1, '1-zijdig 45 graden POS 6'),
+    row('90000001', 0, 5, 50, 'XK06004002', 'Koker 60x 40x 2', 0.25, 1.25, 'eenzijdig 30° P15'),
+    row('90000001', 0, 5, 60, 'XK06004002', 'Koker 60x 40x 2', 0.4, 2, '1x55° 1x35°p101'),
+    row('90000001', 0, 5, 70, 'XK06004002', 'Koker 60x 40x 2', 0.4, 2, '2x 48° trapezium'),
+    row('90000001', 0, 5, 80, 'XK06004002', 'Koker 60x 40x 2', 0.4, 2, 'POS 104 2x 45° parallellogram'),
+    row('90000001', 0, 5, 90, 'XP08010', 'S355 Plat 80x10', 0.7, 3.5, '2x 90°'),
+    row('90000001', 0, 5, 100, 'XP08010', 'S355 Plat 80x10', 0.7, 3.5, 'Let op niet met overmaat zagen!'),
+    row('90000001', 0, 5, 110, 'XK04004002', 'Koker 40x 40x 2', 0.2, 1, '12345678901p1072x45°'),
+    row('90000001', 0, 5, 120, 'XK04004002', 'Koker 40x 40x 2', 0.2, 1, '1x 45°'),
+    row('90000002', 0, 12, 10, 'XR10', 'Rond 10', 5100, 5100, '', { fixed: 'True' }),
+    row('90000002', 0, 12, 20, 'XKG', 'Lasdraad', 2, 24, '', { um: 'KG' }),
+  ];
+  const [a, b] = jobsFromBaq(T);
+  const by = seq => a.rows.find(r => r.seq === seq);
+  assert.deepEqual([a.job, a.product, a.rows.length, a.source], ['90000001', 'Testframe', 12, 'epicor']);
+  assert.deepEqual(a.notes, ['Zagen volgens stamblad. Saw according to trunk sheet.']); // operation memo: shown, not applied
+  const r10 = by('10');
+  assert.deepEqual([r10.qty, r10.mmPer, r10.totalM, r10.perProduct, r10.check, r10.barHint, r10.cut], [5, 937, 4.69, 1, true, 12000, { a: [25, 25], shape: 'ruit', d: 50, sure: true }]);
+  assert.deepEqual([by('20').cut.a, by('20').cut.shape, by('20').cut.sure], [[45, 45], 'trapeze', false]); // º, no shape word: assumed mitre
+  assert.deepEqual([by('1/30').qty, by('1/30').pos, by('1/30').cut.a], [10, ['P102'], [45, 45]]); // asm/seq, glued position
+  assert.deepEqual([by('40').cut.a, by('40').pos], [[45, 0], ['P6']]); // 1-zijdig + "45 graden"
+  assert.deepEqual([by('50').cut.a, by('50').cut.d, by('50').cut.sure, by('50').pos], [[30, 0], 40, false, ['P15']]); // not 45, no "tov": unsure
+  assert.deepEqual([by('60').cut.a, by('60').pos], [[55, 35], ['P101']]);
+  assert.deepEqual([by('70').cut.shape, by('70').cut.sure], ['trapeze', false]);
+  assert.deepEqual([by('80').cut.shape, by('80').pos], ['ruit', ['P104']]);
+  assert.deepEqual([by('90').mitre, by('90').cut], [false, null]); // 2x 90° = haaks
+  assert.deepEqual([by('100').mitre, by('100').note], [false, 'Let op niet met overmaat zagen!']);
+  assert.deepEqual([by('110').pos, by('110').cut.a, by('110').note], [['P107'], [45, 45], '']); // drawing number + position
+  assert.deepEqual(by('120').cut.a, [45, 0]); // "1x" = one end
+  assert.equal(by('20').note, '');
+  // fixed quantity: one piece per job, flagged; other unit: skipped and flagged
+  assert.deepEqual([b.rows.length, b.rows[0].qty, b.rows[0].mmPer, b.rows[0].fixed], [1, 1, 5100000, true]);
+  assert.equal(b.warnings.length, 2);
+  assert.match(b.warnings[0], /vaste hoeveelheid per job/); assert.match(b.warnings[1], /eenheid "KG".*overgeslagen/);
+  // REST rows (Table_Field names) give the same result
+  const rest = T.slice(1).map(r => Object.fromEntries(BAQ_COLS.map((k, i) => [k, r[i]])));
+  assert.deepEqual(jobsFromBaq(rest), jobsFromBaq(T));
+  // wrong file
+  assert.throws(() => jobsFromBaq([['Part', 'x'], ['a', 'b']]), /verwacht 18 kolommen met als eerste "Job"/);
+}
+
+// xlsx reader: a tiny workbook built in memory (deflated zip entries, shared + inline strings, gaps, entities)
+{
+  const { readXlsx } = await import('./xlsx.js');
+  const zlib = await import('node:zlib');
+  const zip = files => {
+    const parts = [], dir = []; let off = 0;
+    for (const [name, text] of Object.entries(files)) {
+      const n = Buffer.from(name), data = zlib.deflateRawSync(Buffer.from(text));
+      const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(8, 8); lh.writeUInt32LE(data.length, 18); lh.writeUInt16LE(n.length, 26);
+      const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(8, 10); ch.writeUInt32LE(data.length, 20); ch.writeUInt16LE(n.length, 28); ch.writeUInt32LE(off, 42);
+      parts.push(lh, n, data); dir.push(ch, n); off += 30 + n.length + data.length;
+    }
+    const cd = Buffer.concat(dir), end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(dir.length / 2, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+    const b = Buffer.concat([...parts, cd, end]); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+  };
+  const rows = await readXlsx(zip({
+    'xl/sharedStrings.xml': '<sst><si><t>Job</t></si><si><r><t>2x 25° </t></r><r><t xml:space="preserve">ruit &amp; co</t></r></si></sst>',
+    'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="inlineStr"><is><t>regel 1\nregel 2</t></is></c></row>'
+      + '<row r="2"><c r="A2"><v>90000001</v></c><c r="B2" t="s"><v>1</v></c><c r="C2" t="b"><v>1</v></c><c r="D2"/></row></sheetData></worksheet>',
+  }));
+  assert.deepEqual(rows, [['Job', '', 'regel 1\nregel 2'], ['90000001', '2x 25° ruit & co', 'True', '']]);
+}
+
 // real PDFs, expected values per job number
 // Expected values per job live in test-expect.local.json (customer data, not committed).
 const expect = process.argv.length > 2 ? JSON.parse(fs.readFileSync(new URL('./test-expect.local.json', import.meta.url))) : {};
