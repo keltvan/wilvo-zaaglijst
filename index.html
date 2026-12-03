@@ -133,7 +133,7 @@
   @media (max-width:1099px) { .top .bar, .top .phone { display:none !important; } }
   .desk { display:grid; grid-template-columns:290px minmax(0,1fr); gap:20px; align-items:start; }
   .plist { display:flex; flex-direction:column; position:sticky; top:96px; max-height:calc(100vh - 116px); overflow:auto; background:#fff; border:1px solid var(--line); box-shadow:var(--shadow); }
-  .pi { display:grid; grid-template-columns:8px 1fr auto; align-items:center; gap:12px; text-align:left; padding:12px 14px; min-height:0; font-weight:400; color:var(--ink); border:0; border-bottom:1px solid var(--line-soft); border-left:3px solid transparent; background:none; }
+  .pi { flex:none; display:grid; grid-template-columns:8px 1fr auto; align-items:center; gap:12px; text-align:left; padding:12px 14px; min-height:0; font-weight:400; color:var(--ink); border:0; border-bottom:1px solid var(--line-soft); border-left:3px solid transparent; background:none; }
   .pi:hover { background:var(--mist); } .pi.sel { background:var(--blue-soft); border-left-color:var(--red); }
   .pi .pn { font-weight:700; min-width:0; } .pi small { display:block; font-weight:400; color:var(--mute); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .pi .n { font:600 1rem/1 var(--display); white-space:nowrap; color:var(--ink); }
@@ -178,7 +178,7 @@
   <div class="top-row">
     <img class="logo" src="assets/wilvo-logo.svg" alt="WILVO" width="120" height="56">
     <div class="brand"><span class="eyebrow">Zagerij · inkoop</span>
-      <h1>Zaaglijst <a class="ver" href="https://github.com/keltvan/wilvo-zaaglijst/blob/main/CHANGELOG.md" target="_blank" rel="noopener" title="Wat is er veranderd">v1.7.1</a></h1></div>
+      <h1>Zaaglijst <a class="ver" href="https://github.com/keltvan/wilvo-zaaglijst/blob/main/CHANGELOG.md" target="_blank" rel="noopener" title="Wat is er veranderd">v1.7.2</a></h1></div>
     <div class="bar">
       <button class="btn primary add" type="button"><span class="plus">+</span> Job toevoegen <small>foto, PDF of Epicor</small></button>
       <button class="copy">Kopieer bestellijst</button>
@@ -217,10 +217,10 @@ setTimeout(() => { if (!window.zaaglijstReady) document.getElementById('msg').in
 </script>
 <script type="module">
 import * as pdfjs from './vendor/pdf.min.mjs';
-import { pdfLines, parseJob, cutBars, partKey, cutShape, jobsFromBaq } from './core.js?v=1.7.1';
-import { readXlsx } from './xlsx.js?v=1.7.1';
-import { ocrLines } from './ocr.js?v=1.7.1';
-import { openCamera, cameraSupported } from './camera.js?v=1.7.1';
+import { pdfLines, parseJob, cutBars, partKey, cutShape, jobsFromBaq } from './core.js?v=1.7.2';
+import { readXlsx } from './xlsx.js?v=1.7.2';
+import { ocrLines } from './ocr.js?v=1.7.2';
+import { openCamera, cameraSupported } from './camera.js?v=1.7.2';
 pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
 const KEY = 'zaaglijst.v1';

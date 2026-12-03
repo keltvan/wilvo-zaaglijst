@@ -3,6 +3,9 @@
 Versienummer staat rechtsboven in de app. Nieuwe functie = tweede cijfer omhoog, reparatie = derde cijfer.
 Elke versie heeft een git-tag (`v1.3.0` enz.), zodat je altijd terug kunt naar een vorige versie.
 
+## 1.7.2 — 2026-12-03
+- Reparatie: met veel profielen (Epicor-export) werd de profiellijst links in elkaar gedrukt, zodat de regels over elkaar heen stonden. De lijst scrolt nu.
+
 ## 1.7.1 — 2026-12-03
 - Reparatie: na een update kon "Job toevoegen" niets doen, omdat de browser de nieuwe pagina combineerde met een oud bewaard script. De scripts hebben nu een versienummer in hun adres, zodat altijd de bijpassende versie geladen wordt.
 - Laadt de app toch niet goed, dan staat er een melding om de pagina te vernieuwen in plaats van knoppen die niets doen.
