@@ -3,6 +3,10 @@
 Versienummer staat rechtsboven in de app. Nieuwe functie = tweede cijfer omhoog, reparatie = derde cijfer.
 Elke versie heeft een git-tag (`v1.3.0` enz.), zodat je altijd terug kunt naar een vorige versie.
 
+## 1.7.1 — 2026-12-03
+- Reparatie: na een update kon "Job toevoegen" niets doen, omdat de browser de nieuwe pagina combineerde met een oud bewaard script. De scripts hebben nu een versienummer in hun adres, zodat altijd de bijpassende versie geladen wordt.
+- Laadt de app toch niet goed, dan staat er een melding om de pagina te vernieuwen in plaats van knoppen die niets doen.
+
 ## 1.7.0 — 2026-12-03
 - Epicor-export inlezen: "Job toevoegen" neemt nu ook de BAQ-export (.xlsx) met het zaagmateriaal van alle open jobs. Een job die al geladen was (ook via PDF) wordt vervangen. De PDF/foto-route blijft.
 - Elke materiaalregel is één stuk (geen gok meer op stuks per product). Vaste hoeveelheid per job: één stuk van die lengte, met de melding "vaste hoeveelheid per job – controleren". Andere eenheid dan M: regel overgeslagen met melding.

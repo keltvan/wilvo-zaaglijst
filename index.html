@@ -178,7 +178,7 @@
   <div class="top-row">
     <img class="logo" src="assets/wilvo-logo.svg" alt="WILVO" width="120" height="56">
     <div class="brand"><span class="eyebrow">Zagerij · inkoop</span>
-      <h1>Zaaglijst <a class="ver" href="https://github.com/keltvan/wilvo-zaaglijst/blob/main/CHANGELOG.md" target="_blank" rel="noopener" title="Wat is er veranderd">v1.7.0</a></h1></div>
+      <h1>Zaaglijst <a class="ver" href="https://github.com/keltvan/wilvo-zaaglijst/blob/main/CHANGELOG.md" target="_blank" rel="noopener" title="Wat is er veranderd">v1.7.1</a></h1></div>
     <div class="bar">
       <button class="btn primary add" type="button"><span class="plus">+</span> Job toevoegen <small>foto, PDF of Epicor</small></button>
       <button class="copy">Kopieer bestellijst</button>
@@ -211,12 +211,16 @@
   <div id="out"></div>
 </main>
 <script src="./vendor/tesseract/tesseract.min.js"></script>
+<script>
+// the app is one module: if it fails to load (e.g. an old cached file), say so instead of leaving dead buttons
+setTimeout(() => { if (!window.zaaglijstReady) document.getElementById('msg').innerHTML = '<div class="card bad">De Zaaglijst is niet goed geladen. Vernieuw de pagina (Ctrl+F5, of op de tablet: sluiten en opnieuw openen).</div>'; }, 6000);
+</script>
 <script type="module">
 import * as pdfjs from './vendor/pdf.min.mjs';
-import { pdfLines, parseJob, cutBars, partKey, cutShape, jobsFromBaq } from './core.js';
-import { readXlsx } from './xlsx.js';
-import { ocrLines } from './ocr.js';
-import { openCamera, cameraSupported } from './camera.js';
+import { pdfLines, parseJob, cutBars, partKey, cutShape, jobsFromBaq } from './core.js?v=1.7.1';
+import { readXlsx } from './xlsx.js?v=1.7.1';
+import { ocrLines } from './ocr.js?v=1.7.1';
+import { openCamera, cameraSupported } from './camera.js?v=1.7.1';
 pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
 const KEY = 'zaaglijst.v1';
@@ -572,6 +576,7 @@ $('#install-btn').onclick = async () => { if (!installEvt) return; installEvt.pr
 addEventListener('appinstalled', () => { $('#install').hidden = true; });
 if (isIOS && !standalone) { $('#install-txt').innerHTML = 'Als app op je beginscherm: tik op <b>Deel</b> (vierkantje met pijl) en dan op <b>Zet op beginscherm</b>.'; $('#install').hidden = false; }
 render();
+window.zaaglijstReady = true;
 </script>
 </body>
 </html>
