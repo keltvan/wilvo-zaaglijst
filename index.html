@@ -171,6 +171,19 @@
   .det .vl span { display:flex; align-items:center; justify-content:flex-end; gap:4px; font-size:12px; font-weight:700; line-height:1; white-space:nowrap; overflow:visible; color:var(--ink); border-right:3px solid var(--blue); padding-right:6px; }
   .det .vl small { font-weight:400; color:var(--mute); }
   .det .vw { overflow-x:auto; cursor:grab; user-select:none; } .det .vw:active { cursor:grabbing; }
+  /* weekly ordering */
+  .round { border-left:3px solid var(--red); }
+  .round .set { display:flex; flex-wrap:wrap; gap:14px; align-items:center; color:var(--mute); font-size:13px; }
+  .round .set label { padding:0; gap:6px; } .round .set input[type=number] { width:64px; padding:6px 8px; font-size:13px; }
+  .round .chips { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:12px 0; font-size:14px; }
+  .round .acts { display:flex; flex-wrap:wrap; gap:10px; align-items:center; } .round .acts button { flex:none; }
+  .round details { margin-top:12px; } .round summary { cursor:pointer; color:var(--copy); }
+  .st { display:inline-block; padding:2px 7px; font-size:12px; font-weight:600; white-space:nowrap; background:var(--mist); color:var(--copy); }
+  .st.nieuw { background:var(--oksoft); color:var(--ok); } .st.gewijzigd { background:var(--blue-soft); color:var(--blue-ink); }
+  .st.vast { background:var(--badbg); color:var(--bad); }
+  tr.off td { color:var(--mute); } tr.off input, tr.off select { opacity:.55; }
+  .inc { display:flex; gap:4px; align-items:center; padding:4px 0 0; font-size:12px; font-weight:400; }
+  h3.wk { margin:22px 0 8px; font:600 1.05rem var(--display); color:var(--ink); }
 </style>
 </head>
 <body>
@@ -178,7 +191,7 @@
   <div class="top-row">
     <img class="logo" src="assets/wilvo-logo.svg" alt="WILVO" width="120" height="56">
     <div class="brand"><span class="eyebrow">Zagerij · inkoop</span>
-      <h1>Zaaglijst <a class="ver" href="https://github.com/keltvan/wilvo-zaaglijst/blob/main/CHANGELOG.md" target="_blank" rel="noopener" title="Wat is er veranderd">v1.7.2</a></h1></div>
+      <h1>Zaaglijst <a class="ver" href="https://github.com/keltvan/wilvo-zaaglijst/blob/main/CHANGELOG.md" target="_blank" rel="noopener" title="Wat is er veranderd">v1.8.0</a></h1></div>
     <div class="bar">
       <button class="btn primary add" type="button"><span class="plus">+</span> Job toevoegen <small>foto, PDF of Epicor</small></button>
       <button class="copy">Kopieer bestellijst</button>
@@ -198,6 +211,7 @@
     <button class="btn primary add" type="button"><span class="plus">+</span> Job toevoegen <small>foto, PDF of Epicor</small></button>
     <input id="file" type="file" accept="application/pdf,.pdf,image/*,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple hidden>
     <input id="snap" type="file" accept="image/*" capture="environment" hidden>
+    <input id="regfile" type="file" accept=".json,application/json" hidden>
     <button class="copy">Kopieer bestellijst</button>
     <button class="clear">Alles wissen</button>
   </div>
@@ -217,15 +231,23 @@ setTimeout(() => { if (!window.zaaglijstReady) document.getElementById('msg').in
 </script>
 <script type="module">
 import * as pdfjs from './vendor/pdf.min.mjs';
-import { pdfLines, parseJob, cutBars, partKey, cutShape, jobsFromBaq } from './core.js?v=1.7.2';
-import { readXlsx } from './xlsx.js?v=1.7.2';
-import { ocrLines } from './ocr.js?v=1.7.2';
-import { openCamera, cameraSupported } from './camera.js?v=1.7.2';
+import { pdfLines, parseJob, cutBars, partKey, cutShape, jobsFromBaq, orderLines, commitOrder, goneKeys, pruneRegister, mergeRegister,
+  readRegister, registerFile, horizonEnd, isoWeek } from './core.js?v=1.8.0';
+import { readXlsx } from './xlsx.js?v=1.8.0';
+import { ocrLines } from './ocr.js?v=1.8.0';
+import { openCamera, cameraSupported } from './camera.js?v=1.8.0';
 pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 
 const KEY = 'zaaglijst.v1';
 const DEFAULTS = { bar: 6000, kerf: 3, trim: 0 };
-const state = Object.assign({ jobs: [], parts: {} }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+const state = Object.assign({ jobs: [], parts: {}, order: { weeks: 3, unfirm: false } }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+// what was ordered, per Epicor row (see orderStatus in core.js); its own key so "Alles wissen" never touches it
+const REG = 'zaaglijst.register';
+let register = JSON.parse(localStorage.getItem(REG) || '{}');
+const saveReg = () => localStorage.setItem(REG, JSON.stringify(register));
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const lines = () => orderLines(state.jobs, register, { until: horizonEnd(today(), state.order.weeks), unfirm: state.order.unfirm });
+const download = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 // jobs saved before cut shapes existed: derive them from the stored description
 for (const j of state.jobs) for (const r of j.rows) if (!('cut' in r)) { r.mitre = /verstek|\d\s*°/i.test(r.desc); r.cut = r.mitre ? cutShape(r.desc) : null; }
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
@@ -240,9 +262,12 @@ async function handleFiles(files) {
     try {
       if (/\.xlsx$/i.test(f.name) || /spreadsheetml/.test(f.type)) {
         const jobs = jobsFromBaq(await readXlsx(await f.arrayBuffer()));
-        const ids = new Set(jobs.map(j => j.job)), replaced = state.jobs.filter(j => ids.has(j.job)).length;
-        state.jobs = state.jobs.filter(j => !ids.has(j.job)).concat(jobs);
-        msgs.push(`Epicor-export: ${jobs.length} jobs, ${jobs.reduce((a, j) => a + j.rows.length, 0)} regels ingelezen${replaced ? ` (${replaced} bestaande jobs vervangen)` : ''}.`);
+        // the export is the full list of open saw rows: it replaces the previous export (and PDFs of the same jobs)
+        const ids = new Set(jobs.map(j => j.job)), replaced = state.jobs.filter(j => j.source === 'epicor' || ids.has(j.job));
+        state.jobs = state.jobs.filter(j => !replaced.includes(j)).concat(jobs);
+        const had = Object.keys(register).length; register = pruneRegister(register, state.jobs, today()); saveReg();
+        const pruned = had - Object.keys(register).length;
+        msgs.push(`Epicor-export: ${jobs.length} jobs, ${jobs.reduce((a, j) => a + j.rows.length, 0)} regels ingelezen${replaced.length ? ` (vervangt de vorige ${replaced.length} jobs)` : ''}.${pruned ? ` ${pruned} oude regels uit het register opgeruimd.` : ''}`);
         continue;
       }
       const isPdf = /pdf/i.test(f.type) || /.pdf$/i.test(f.name);
@@ -285,12 +310,21 @@ $('#sheet').onclick = async e => {
   }
 };
 // buttons exist twice: in the header (desktop) and below it (tablet/phone)
-for (const b of document.querySelectorAll('.clear')) b.onclick = () => { if (confirm('Alle jobs wissen? Instellingen per profiel blijven bewaard.')) { state.jobs = []; sel = null; save(); render(); } };
+for (const b of document.querySelectorAll('.clear')) b.onclick = () => { if (confirm('Alle jobs wissen? Instellingen per profiel en het bestelregister blijven bewaard.')) { state.jobs = []; sel = null; save(); render(); } };
 for (const b of document.querySelectorAll('.copy')) b.onclick = async () => {
-  const text = profiles().map(p => `${p.part}\t${p.desc}\t${p.badCheck ? 'NOG CONTROLEREN' : p.result.bars.length + ' st'} à ${p.s.bar} mm\t(${fmt(p.totalMm / 1000, 2)} m nodig)`).join('\n');
+  const text = orderText('\t');
   try { await navigator.clipboard.writeText(text); render(['Bestellijst gekopieerd.']); }
   catch { prompt('Kopieer de bestellijst:', text); }
 };
+
+// order list: article, description, bars × length, and the jobs (seqs) behind it, so it's clear what was ordered for
+const jobsOf = p => { const m = new Map(); for (const r of p.rows) { if (!m.has(r.job)) m.set(r.job, []); m.get(r.job).push(r.seq); }
+  return [...m].map(([j, s]) => `${j} (${s.join(', ')})`).join(', '); };
+function orderText(sep) {
+  const cell = v => sep === ';' ? `"${String(v).replace(/"/g, '""')}"` : String(v).replace(/[\t\r\n]+/g, ' ');
+  const rows = profiles().map(p => [p.part, p.desc, p.badCheck ? 'NOG CONTROLEREN' : p.result.bars.length, p.s.bar, fmt(p.totalMm / 1000, 2), jobsOf(p)]);
+  return [['Artikel', 'Omschrijving', 'Staven', 'Lengte (mm)', 'Nodig (m)', 'Jobs'], ...rows].map(r => r.map(cell).join(sep)).join('\r\n');
+}
 
 // sizes from the description ("Koker 100x 50x4"): height = what the slant runs across (side "tov ... zijde"), else the smaller
 function autoDims(mitreRows, dims) {
@@ -305,21 +339,22 @@ function settings(part, rows) {
 }
 
 function profiles() {
-  const by = {};
-  for (const j of state.jobs) for (const r of j.rows) (by[partKey(r.part)] ||= []).push({ ...r, job: j.job });
+  // only what is ordered now: n = products of this row still to order (all of it for rows not in the register)
+  const by = {}, st = new Map(lines().map(l => [l.r, l.n]));
+  for (const j of state.jobs) for (const r of j.rows) if (st.get(r) > 0) (by[partKey(r.part)] ||= []).push({ ...r, n: st.get(r), job: j.job });
   return Object.values(by).map(rows => {
     const part = rows[0].part;
     const s = settings(part, rows);
     // height per profile overrides the size from the description (needed when the text has none)
     const cutOf = r => r.cut ? { ...r.cut, d: s.cutD || r.cut.d } : null;
-    const pieces = rows.flatMap(r => Array(Math.round(r.qty * r.perProduct)).fill({ len: r.mmPer / r.perProduct, mitre: r.mitre, cut: cutOf(r), seq: r.seq, job: r.job }));
+    const pieces = rows.flatMap(r => Array(Math.round(r.n * r.perProduct)).fill({ len: r.mmPer / r.perProduct, mitre: r.mitre, cut: cutOf(r), seq: r.seq, job: r.job }));
     const result = cutBars(pieces, { bar: s.bar, kerf: s.kerf, trim: s.trim, nest: s.nest });
     const plain = s.nest ? cutBars(pieces, { bar: s.bar, kerf: s.kerf, trim: s.trim }) : result;
     const desc = rows[0].desc.replace(/\s*·\s*notitie:.*$/, '').replace(/\s*(onder\s+|\d\s*x\s*)?\d+(?:[.,]\d+)?\s*°.*$/i, '')
       .replace(/^[^\p{L}\d]+/u, '').slice(0, 60); // OCR junk like ") " before the text
     const dims = (desc.match(/(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:[.,]\d+)?)/i) || []).slice(1).map(v => parseFloat(v.replace(',', '.')));
     const m = rows.filter(r => r.mitre), noSize = m.filter(r => r.cut?.shape && !cutOf(r).d).length;
-    return { part, desc, rows, s, pieces, result, plain, dims, totalMm: rows.reduce((a, r) => a + r.qty * r.mmPer, 0),
+    return { part, desc, rows, s, pieces, result, plain, dims, totalMm: rows.reduce((a, r) => a + r.n * r.mmPer, 0),
       unsure: rows.filter(r => r.source !== 'tekst').length, badCheck: rows.filter(r => !r.check).length, mitre: m.length > 0,
       shapeUnsure: m.filter(r => !r.cut?.sure && cutOf(r)?.d).length, noSize, ...autoDims(m, dims) };
   }).sort((a, b) => a.part.localeCompare(b.part));
@@ -474,12 +509,67 @@ function drawDesk(ps, anchor) {
 }
 function setZoom(z, anchor) { zoom = Math.min(ZMAX, Math.max(1, z)); drawDesk(profiles(), anchor); }
 
+// weekly ordering: the panel above the order list and the status per job row
+const dmy = d => d ? `${+d.slice(8, 10)}-${+d.slice(5, 7)}` : '';
+const ST = { nieuw: 'nieuw', gewijzigd: 'gewijzigd', besteld: 'besteld', later: 'later', ongepland: 'ongepland', vast: 'vaste hoeveelheid' };
+function stCell(l, r, i) {
+  const t = l.st === 'besteld' ? `besteld ${dmy(l.date)}` : l.st === 'later' ? `later (${dmy(r.reqDate)})` : l.st === 'gewijzigd' && l.n ? `gewijzigd +${l.n}` : ST[l.st];
+  const inc = r.fixed ? `<label class="inc"><input type="checkbox" data-row="${i}" data-f="include"${r.include ? ' checked' : ''}> toch meenemen</label>` : '';
+  return `<td><span class="st ${l.st}" title="${esc(l.msg || '')}">${t}</span>${l.st === 'gewijzigd' ? `<small class="rx">${esc(l.msg)}</small>` : ''}${inc}</td>`;
+}
+function roundHtml(ls) {
+  const t = today(), until = horizonEnd(t, state.order.weeks), c = {};
+  for (const l of ls) c[l.st] = (c[l.st] || 0) + 1;
+  const todo = ls.filter(l => l.n > 0), commit = todo.filter(l => l.key).length;
+  const gone = state.jobs.some(j => j.source === 'epicor') ? goneKeys(state.jobs, register) : [];
+  const chip = st => c[st] ? `<span class="st ${st}">${c[st]} ${ST[st]}</span>` : '';
+  return `<div class="card round">
+    <div class="row"><div><b>Bestelronde week ${isoWeek(t).w}</b> <span class="mute">· nodig t/m week ${isoWeek(until).w} (zondag ${dmy(until)})</span></div>
+      <div class="set"><label>weken vooruit <input type="number" data-o="weeks" min="0" max="52" value="${state.order.weeks}"></label>
+        <label class="sw"><input type="checkbox" data-o="unfirm"${state.order.unfirm ? ' checked' : ''}><span></span>ongeplande jobs meenemen</label></div></div>
+    <div class="chips"><b>${todo.length} regels tellen mee</b> ${chip('nieuw')}${chip('gewijzigd')} <span class="mute">telt niet mee:</span> ${chip('besteld')}${chip('later')}${chip('ongepland')}${chip('vast')}</div>
+    <div class="acts"><button class="primary" data-act="commit"${commit ? '' : ' disabled'}>Bestelling vastleggen</button>
+      <button data-act="csv"${todo.length ? '' : ' disabled'}>Download bestellijst</button>
+      <button data-act="regin">Register inlezen</button>
+      <span class="mute">${Object.keys(register).length} regels in het register</span></div>
+    ${gone.length ? `<details><summary>${gone.length} vervallen: besteld, maar niet meer in de export</summary><div class="tw"><table>
+      <tr><th>Job</th><th>Asm</th><th>Mtl</th><th>Profiel</th><th>Aantal</th><th>Besteld</th></tr>
+      ${gone.map(k => { const [jb, a, m] = k.split('|'), e = register[k]; return `<tr><td>${esc(jb)}</td><td>${esc(a)}</td><td>${esc(m)}</td><td>${esc(e.part)}</td><td>${e.qty}</td><td>${dmy(e.date)}</td></tr>`; }).join('')}
+      </table></div></details>` : ''}
+  </div>`;
+}
+function orderAct(act) {
+  const t = today();
+  if (act === 'regin') return $('#regfile').click();
+  if (act === 'csv') return download(`bestellijst-${t}.csv`, '﻿' + orderText(';'), 'text/csv;charset=utf-8'); // BOM: Excel reads it as UTF-8
+  const ls = lines(), n = ls.filter(l => l.n > 0 && l.key).length;
+  if (!n || !confirm(`${n} regels vastleggen als besteld op ${dmy(t)}?\n\nKopieer of download eerst de bestellijst: na het vastleggen tellen deze regels niet meer mee.`)) return;
+  register = commitOrder(register, ls, t); saveReg();
+  download(`zaaglijst-register-${t}.json`, registerFile(register, t), 'application/json');
+  sel = null;
+  render([`Vastgelegd: ${n} regels besteld op ${dmy(t)}. Back-up van het register gedownload (zaaglijst-register-${t}.json), bewaar die.`]);
+}
+$('#regfile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const inc = readRegister(await f.text()), merged = mergeRegister(register, inc);
+    const changed = Object.keys(merged).filter(k => merged[k] !== register[k]).length;
+    register = merged; saveReg();
+    render([`Register ingelezen: ${Object.keys(inc).length} regels, waarvan ${changed} nieuw of bijgewerkt.`]);
+  } catch (err) { render([`Kon ${f.name} niet lezen: ${err.message}`]); }
+});
+
 function render(msgs = []) {
   $('#msg').innerHTML = msgs.map(m => `<div class="card warn">${esc(m)}</div>`).join('');
   if (!state.jobs.length) { $('#out').innerHTML = `<div class="card empty">Nog geen jobs.<br>Tik op <b>+ Job toevoegen</b>: maak een foto van de job of kies een PDF.</div>`; return; }
-  const ps = profiles();
-  let h = `<h2>Bestellen (${ps.length} profielen, ${state.jobs.length} jobs)</h2>`;
-  if (wide.matches) h += deskHtml(ps);
+  const ps = profiles(), ls = lines(), stOf = new Map(ls.map(l => [l.r, l]));
+  // weekly ordering panel: only once there is an Epicor export or a register (photo/PDF use stays as it was)
+  const round = state.jobs.some(j => j.source === 'epicor') || Object.keys(register).length > 0;
+  let h = round ? roundHtml(ls) : '';
+  h += `<h2>Bestellen (${ps.length} profielen, ${state.jobs.length} jobs)</h2>`;
+  if (!ps.length) h += `<div class="card empty">Niets te bestellen${round ? ' binnen deze weken: alles is besteld, later nodig of niet gepland' : ''}.</div>`;
+  else if (wide.matches) h += deskHtml(ps);
   else for (const p of ps) {
     h += `<div class="card" data-part="${esc(p.part)}">
       <div class="row"><div><div class="code">${esc(p.part)}</div><div class="mute">${esc(p.desc)}</div></div>
@@ -498,14 +588,21 @@ function render(msgs = []) {
   }
   h += `<p class="note">∠ = verstek. Rood = getal verkeerd gelezen: eerst corrigeren bij de job hieronder.</p>`;
   h += `<h2>Jobs</h2>`;
-  for (const j of state.jobs) {
+  // grouped per week of the earliest Required Date (jobs without a date first)
+  const wkOf = j => { const d = j.rows.map(r => r.reqDate).filter(Boolean).sort()[0]; return d ? isoWeek(d) : null; };
+  const wkKey = w => w ? w.y * 100 + w.w : 0;
+  const jobs = round ? state.jobs.map(j => [wkOf(j), j]).sort((a, b) => wkKey(a[0]) - wkKey(b[0])) : state.jobs.map(j => [null, j]);
+  let lastWk;
+  for (const [w, j] of jobs) {
+    if (round && wkKey(w) !== lastWk) { lastWk = wkKey(w); h += `<h3 class="wk">${w ? `Week ${w.w} <span class="mute">${w.y}</span>` : 'Zonder datum'}</h3>`; }
     h += `<div class="card" data-job="${esc(j.job)}"><div class="row"><div><div class="code">Job ${esc(j.job)}</div><div class="mute">${esc(j.product)}</div></div>
       <button class="x" data-del="${esc(j.job)}">Verwijder</button></div>
+      ${j.firm === false ? '<span class="pill hint" title="JobFirm = 0 in Epicor">ongepland</span>' : ''}
       ${j.warnings.map(w => `<span class="pill bad">${esc(w)}</span>`).join('')}
       ${(j.notes || []).map(n => j.source === 'epicor' ? `<span class="pill hint" title="Opmerking bij de bewerking in Epicor">Bewerking: “${esc(n)}”</span>`
         : `<span class="pill hint" title="Gelezen van de foto">Notitie: “${esc(n)}”${j.rows.length > 1 ? ' — kies bij Verstek de juiste regel' : ''}</span>`).join('')}
-      <div class="tw"><table><tr><th>Seq</th><th>Profiel</th><th>Aantal</th><th>mm/product</th><th>Stuks/product</th><th>Stuklengte</th><th>Verstek</th></tr>
-      ${j.rows.map((r, i) => `<tr class="${!r.check ? 'bad' : ''}"><td>${esc(r.seq)}</td><td>${esc(r.part)}${r.mitre ? ' ∠' : ''}${rowExtra(r)}</td><td><input type="number" min="0" data-row="${i}" data-f="qty" value="${r.qty}"></td>
+      <div class="tw"><table><tr>${round ? '<th>Status</th>' : ''}<th>Seq</th><th>Profiel</th><th>Aantal</th><th>mm/product</th><th>Stuks/product</th><th>Stuklengte</th><th>Verstek</th></tr>
+      ${j.rows.map((r, i) => `<tr class="${!r.check ? 'bad' : ''}${round && !stOf.get(r).n ? ' off' : ''}">${round ? stCell(stOf.get(r), r, i) : ''}<td>${esc(r.seq)}</td><td>${esc(r.part)}${r.mitre ? ' ∠' : ''}${rowExtra(r)}</td><td><input type="number" min="0" data-row="${i}" data-f="qty" value="${r.qty}"></td>
         <td><input type="number" min="0" step="0.1" data-row="${i}" data-f="mmPer" value="${r.mmPer}"></td><td><input type="number" min="1" step="1" data-row="${i}" data-f="perProduct" value="${r.perProduct}"></td><td>${fmt(r.mmPer / r.perProduct, 1)}</td>
         <td class="vk">${mitreCell(r, i)}</td></tr>`).join('')}
       </table></div></div>`;
@@ -522,13 +619,15 @@ const ro = new ResizeObserver(([e]) => { if (Math.abs(e.contentRect.width - draw
 
 $('#out').addEventListener('change', e => {
   const t = e.target, card = t.closest('[data-part],[data-job]');
+  if (t.dataset.o) { state.order[t.dataset.o] = t.type === 'checkbox' ? t.checked : Math.min(52, Math.max(0, Math.round(Number(t.value) || 0))); save(); render(); return; }
   if (t.dataset.k) {
     const part = card.dataset.part, cur = (state.parts[part] ||= {});
     cur[t.dataset.k] = t.type === 'checkbox' ? t.checked : Math.max(0, Number(t.value) || 0);
   } else if (t.dataset.row) {
     const row = state.jobs.find(j => j.job === card.dataset.job).rows[t.dataset.row];
     const v = Math.max(0, Number(t.value) || 0);
-    if (t.dataset.f === 'perProduct') { row.perProduct = Math.max(1, Math.round(v)); row.source = 'tekst'; }
+    if (t.dataset.f === 'include') row.include = t.checked; // fixed qty: counted only when ticked
+    else if (t.dataset.f === 'perProduct') { row.perProduct = Math.max(1, Math.round(v)); row.source = 'tekst'; }
     else if (t.dataset.f === 'cutKind' || t.dataset.f === 'cutAngle') {
       const kind = t.dataset.f === 'cutKind' ? t.value : kindOf(row);
       const ang = t.dataset.f === 'cutAngle' ? Math.min(89, v) || 45 : row.cut?.a.find(x => x > 0) || 45;
@@ -543,6 +642,8 @@ $('#out').addEventListener('change', e => {
   save(); render();
 });
 $('#out').addEventListener('click', e => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (act) { orderAct(act); return; }
   const s = e.target.closest('[data-sel]');
   if (s) { if (s.dataset.sel !== sel) zoom = 1; sel = s.dataset.sel; render(); return; }
   const z = e.target.dataset.z;

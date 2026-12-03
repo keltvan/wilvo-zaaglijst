@@ -3,6 +3,13 @@
 Versienummer staat rechtsboven in de app. Nieuwe functie = tweede cijfer omhoog, reparatie = derde cijfer.
 Elke versie heeft een git-tag (`v1.3.0` enz.), zodat je altijd terug kunt naar een vorige versie.
 
+## 1.8.0 — 2026-12-03
+- Wekelijks bestellen: de app houdt een bestelregister bij per Epicor-regel (job, assembly, materiaalregel). Bij elke import krijgt elke regel een status: nieuw (telt mee), gewijzigd (alleen het verschil telt mee, minder dan besteld = 0 met melding; langere stukken dan besteld: hele regel opnieuw), besteld (grijs, telt niet mee) of vervallen (besteld maar niet meer in de export, lijstje ter info).
+- "Bestelling vastleggen" zet de meegetelde regels in het register en downloadt meteen een back-up (zaaglijst-register-datum.json). "Register inlezen" voegt zo'n bestand samen met het huidige (nieuwste besteldatum wint), voor een ander apparaat of na het wissen van de browser. Regels ouder dan 26 weken die niet meer in de export staan worden bij het inlezen van een export opgeruimd.
+- Alleen regels nodig t/m week +N (standaard 3) tellen mee, de rest staat als "later". Ongeplande jobs (Firm uit) tellen alleen mee met de schakelaar aan. Vaste hoeveelheid: telt alleen mee na "toch meenemen".
+- Nieuwe export met Firm, Required Date en Start Date (21 kolommen); de oude export (18 kolommen) werkt ook nog. Een nieuwe export vervangt de vorige helemaal.
+- Bestellijst (kopiëren en downloaden als CSV): artikel, omschrijving, staven, lengte, meters en de jobs (seq) erachter. Jobs gegroepeerd per week van de Required Date, met status per regel.
+
 ## 1.7.2 — 2026-12-03
 - Reparatie: met veel profielen (Epicor-export) werd de profiellijst links in elkaar gedrukt, zodat de regels over elkaar heen stonden. De lijst scrolt nu.
 

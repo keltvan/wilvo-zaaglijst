@@ -122,20 +122,36 @@ export const BAQ_COLS = ['JobHead_JobNum', 'JobHead_PartNum', 'JobHead_PartDescr
   'JobAsmbl_AssemblySeq', 'JobAsmbl_RequiredQty', 'JobMtl_MtlSeq', 'JobMtl_PartNum', 'JobMtl_Description', 'JobMtl_QtyPer',
   'JobMtl_RequiredQty', 'JobMtl_FixedQty', 'JobMtl_IUM', 'JobMtl_MfgComment', 'JobOper_OprSeq', 'JobOper_CommentText', 'Part_ClassID'];
 
+// 1.8.0 export: + JobFirm, JobMtl.ReqDate, JobOper.StartDate (for weekly ordering)
+export const BAQ_COLS_V2 = [...BAQ_COLS.slice(0, 5), 'JobHead_JobFirm', ...BAQ_COLS.slice(5, 15), 'JobMtl_ReqDate', BAQ_COLS[15],
+  'JobOper_StartDate', ...BAQ_COLS.slice(16)];
+
+const str = v => String(v ?? '').trim();
+// "2026-12-03T00:00:00", an Excel date number, or "3-12-2026" -> "2026-12-03"; else ''
+function isoDate(v) {
+  const s = str(v), nl = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})\b/);
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  if (nl) return `${nl[3]}-${nl[2].padStart(2, '0')}-${nl[1].padStart(2, '0')}`;
+  if (/^\d{5}(\.\d+)?$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(num(s)) * 864e5).toISOString().slice(0, 10);
+  return '';
+}
+
 export function jobsFromBaq(table) {
   let rows = table;
   if (Array.isArray(table[0])) {
-    const h = table[0];
-    if (h.length !== BAQ_COLS.length || String(h[0]).trim() !== 'Job')
-      throw new Error(`Dit is niet de zaaglijst-export uit Epicor: verwacht ${BAQ_COLS.length} kolommen met als eerste "Job", gevonden ${h.length} kolommen met als eerste "${h[0] ?? ''}".`);
-    rows = table.slice(1).map(r => Object.fromEntries(BAQ_COLS.map((k, i) => [k, r[i] ?? ''])));
+    const h = table[0], cols = [BAQ_COLS, BAQ_COLS_V2].find(c => c.length === h.length);
+    if (!cols || String(h[0]).trim() !== 'Job' || (cols === BAQ_COLS_V2 && !/firm/i.test(h[5])))
+      throw new Error(`Dit is niet de zaaglijst-export uit Epicor: verwacht ${BAQ_COLS.length} of ${BAQ_COLS_V2.length} kolommen met als eerste "Job", gevonden ${h.length} kolommen met als eerste "${h[0] ?? ''}".`);
+    rows = table.slice(1).map(r => Object.fromEntries(cols.map((k, i) => [k, r[i] ?? ''])));
   }
-  const str = v => String(v ?? '').trim(), jobs = new Map();
+  const jobs = new Map();
   for (const x of rows) {
     const id = str(x.JobHead_JobNum);
     if (!id) continue;
     let j = jobs.get(id);
-    if (!j) jobs.set(id, j = { job: id, product: str(x.JobHead_PartDescription), rows: [], warnings: [], notes: [], source: 'epicor' });
+    // no Firm column (older export) = firm
+    if (!j) jobs.set(id, j = { job: id, product: str(x.JobHead_PartDescription), rows: [], warnings: [], notes: [], source: 'epicor',
+      firm: !/^(false|0)$/i.test(str(x.JobHead_JobFirm)), start: isoDate(x.JobOper_StartDate) });
     const asm = num(x.JobAsmbl_AssemblySeq || 0), seq = asm ? `${asm}/${str(x.JobMtl_MtlSeq)}` : str(x.JobMtl_MtlSeq);
     const oper = str(x.JobOper_CommentText).replace(/\*{3,}/g, ' ').replace(/\s+/g, ' ').trim(); // applies to several rows: shown, never applied
     if (oper && !j.notes.includes(oper)) j.notes.push(oper);
@@ -145,13 +161,71 @@ export function jobsFromBaq(table) {
     // each MtlSeq is one piece; QtyPer in M -> mm. Fixed qty = per job: one piece of that length, not qty x QtyPer
     const r = { seq, part: str(x.JobMtl_PartNum), desc, comment, qty: fixed ? 1 : num(x.JobAsmbl_RequiredQty || 0),
       mmPer: Math.round(num(x.JobMtl_QtyPer || 0) * 1e6) / 1e3, totalM: num(x.JobMtl_RequiredQty || 0),
-      check: true, repaired: false, perProduct: 1, source: 'epicor', fixed };
+      check: true, repaired: false, perProduct: 1, source: 'epicor', fixed,
+      key: `${id}|${asm}|${str(x.JobMtl_MtlSeq)}`, reqDate: isoDate(x.JobMtl_ReqDate) };
     deriveRow(r, `${desc} ${comment}`);
     r.note = commentNote(comment);
     if (fixed) j.warnings.push(`Seq ${seq}: vaste hoeveelheid per job – controleren (${r.totalM} m)`);
     j.rows.push(r);
   }
   return [...jobs.values()];
+}
+
+// Weekly ordering. Nothing about stock or purchasing is in Epicor, so the app keeps a register of what was ordered:
+// key JobNum|AssemblySeq|MtlSeq -> { date, qty, mmPer, part }. PDF/photo rows get the same key (assembly 0) when the
+// job number and seq are readable; rows without a key always count and can't be registered.
+export const rowKey = (j, r) => r.key || (/^\d{5,}$/.test(j.job) && /^\d+$/.test(r.seq) ? `${j.job}|0|${r.seq}` : null);
+const DAY = 864e5, utc = s => Date.parse(s + 'T00:00:00Z'), iso = t => new Date(t).toISOString().slice(0, 10);
+const weekday = s => (new Date(utc(s)).getUTCDay() + 6) % 7; // monday 0
+export function isoWeek(s) {
+  const th = utc(s) + (3 - weekday(s)) * DAY, y = new Date(th).getUTCFullYear(); // the week's thursday decides the year
+  return { y, w: 1 + Math.floor((th - Date.UTC(y, 0, 1)) / DAY / 7) };
+}
+// last day (sunday) of the week `weeks` after the week of `today`
+export const horizonEnd = (today, weeks) => iso(utc(today) + (6 - weekday(today) + 7 * weeks) * DAY);
+
+// status of one row; n = products to order now
+export function orderStatus(r, j, reg, { until, unfirm = false }) {
+  const key = rowKey(j, r), e = key && reg[key];
+  if (e && e.qty === r.qty && e.mmPer === r.mmPer) return { key, st: 'besteld', n: 0, date: e.date };
+  if (r.fixed && !r.include) return { key, st: 'vast', n: 0, msg: 'vaste hoeveelheid per job: eerst controleren' };
+  if (j.firm === false && !unfirm) return { key, st: 'ongepland', n: 0 };
+  if (r.reqDate && r.reqDate > until) return { key, st: 'later', n: 0 };
+  if (!e) return { key, st: 'nieuw', n: r.qty };
+  // longer pieces than ordered can't come from the bars bought for the shorter ones: order the whole row again
+  if (r.mmPer > e.mmPer) return { key, st: 'gewijzigd', n: r.qty, date: e.date, msg: `langer dan besteld (${e.mmPer} mm): hele regel opnieuw` };
+  const n = Math.max(0, r.qty - e.qty);
+  return { key, st: 'gewijzigd', n, date: e.date, msg: n ? `${e.qty} besteld, ${n} extra` : 'minder nodig dan besteld' };
+}
+export const orderLines = (jobs, reg, opts) => jobs.flatMap(j => j.rows.map(r => ({ j, r, ...orderStatus(r, j, reg, opts) })));
+// "Bestelling vastleggen": every counted row goes in with its current numbers
+export function commitOrder(reg, lines, date) {
+  const out = { ...reg };
+  for (const l of lines) if (l.n > 0 && l.key) out[l.key] = { date, qty: l.r.qty, mmPer: l.r.mmPer, part: l.r.part };
+  return out;
+}
+// ordered, but no longer in the export (job finished or deleted)
+export function goneKeys(jobs, reg) {
+  const live = new Set(jobs.flatMap(j => j.rows.map(r => rowKey(j, r))));
+  return Object.keys(reg).filter(k => !live.has(k));
+}
+export function pruneRegister(reg, jobs, today) {
+  const gone = new Set(goneKeys(jobs, reg)), cutoff = iso(utc(today) - 26 * 7 * DAY);
+  return Object.fromEntries(Object.entries(reg).filter(([k, e]) => !(gone.has(k) && e.date < cutoff)));
+}
+// per key the newest order date wins
+export function mergeRegister(a, b) {
+  const out = { ...a };
+  for (const [k, e] of Object.entries(b)) if (!out[k] || e.date > out[k].date) out[k] = e;
+  return out;
+}
+export const registerFile = (reg, date) => JSON.stringify({ app: 'zaaglijst-register', version: 1, saved: date, entries: reg });
+export function readRegister(text) {
+  let o; try { o = JSON.parse(text); } catch { o = null; }
+  if (o?.app !== 'zaaglijst-register' || !o.entries || typeof o.entries !== 'object') throw new Error('Dit is geen registerbestand van de Zaaglijst.');
+  return Object.fromEntries(Object.entries(o.entries)
+    .filter(([k, e]) => k.includes('|') && /^\d{4}-\d{2}-\d{2}$/.test(e?.date) && Number.isFinite(e.qty) && Number.isFinite(e.mmPer))
+    .map(([k, e]) => [k, { date: e.date, qty: e.qty, mmPer: e.mmPer, part: String(e.part ?? '') }]));
 }
 
 // Any angled cut ("2x 25° ruitvorm"), not only the word verstek. VERSTEK also catches OCR of handwriting

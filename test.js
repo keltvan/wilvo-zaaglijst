@@ -159,7 +159,53 @@ assert.equal(cutBars([p(6500)], { bar: 6000 }).tooLong.length, 1);
   const rest = T.slice(1).map(r => Object.fromEntries(BAQ_COLS.map((k, i) => [k, r[i]])));
   assert.deepEqual(jobsFromBaq(rest), jobsFromBaq(T));
   // wrong file
-  assert.throws(() => jobsFromBaq([['Part', 'x'], ['a', 'b']]), /verwacht 18 kolommen met als eerste "Job"/);
+  assert.throws(() => jobsFromBaq([['Part', 'x'], ['a', 'b']]), /verwacht 18 of 21 kolommen met als eerste "Job"/);
+}
+
+// Weekly ordering (1.8.0): 21-column export with Firm, Required Date, Start Date; made-up jobs
+{
+  const { jobsFromBaq, orderLines, commitOrder, goneKeys, pruneRegister, mergeRegister, registerFile, readRegister, horizonEnd, isoWeek } = await import('./core.js');
+  const H = ['Job', 'Part', 'Description', 'Prod. Qty', 'Resolution Comment', 'Firm', 'Asm', 'Required Qty', 'Mtl', 'Part', 'Desc',
+    'Qty/Parent', 'Required Qty', 'Fixed Qty', 'U/M', 'MfgComment', 'Required Date', 'Operation', 'Start Date', 'CommentText', 'ClassID'];
+  const row = (job, qty, mtl, date, { firm = 'True', fixed = 'False', qtyPer = 0.5, asm = 0 } = {}) =>
+    [job, 'P', 'Frame', String(qty), '', firm, String(asm), String(qty), String(mtl), 'XK04004002', 'Koker 40x 40x 2', String(qtyPer),
+      String(qty * qtyPer), fixed, 'M', '', `${date}T00:00:00`, '10', `${date}T00:00:00`, '', 'PMRM'];
+  const today = '2026-12-03', opts = { until: horizonEnd(today, 3) }; // week 49 + 3 = t/m zondag 27 dec
+  const lines = (rows, reg, o = opts) => orderLines(jobsFromBaq([H, ...rows]), reg, o);
+  const counted = ls => ls.filter(l => l.n > 0).map(l => `${l.key}:${l.n}`);
+  const wk1 = [row('91000001', 5, 10, '2026-12-08'), row('91000002', 2, 10, '2026-12-14'), row('91000003', 4, 10, '2026-12-21', { asm: 1 })];
+  // week 1: three new jobs -> order
+  const l1 = lines(wk1, {});
+  assert.deepEqual(counted(l1), ['91000001|0|10:5', '91000002|0|10:2', '91000003|1|10:4']);
+  assert.equal(jobsFromBaq([H, ...wk1])[0].start, '2026-12-08');
+  const reg1 = commitOrder({}, l1, today);
+  assert.deepEqual(reg1['91000001|0|10'], { date: today, qty: 5, mmPer: 500, part: 'XK04004002' });
+  // week 2: same three + one new -> only the new one counts; a job moved to a later date stays "besteld"
+  const wk2 = [row('91000001', 5, 10, '2027-02-01'), wk1[1], wk1[2], row('91000004', 3, 20, '2026-12-16')];
+  const l2 = lines(wk2, reg1);
+  assert.deepEqual(counted(l2), ['91000004|0|20:3']);
+  assert.deepEqual(l2.map(l => l.st), ['besteld', 'besteld', 'besteld', 'nieuw']);
+  // qty 5 -> 8: only 3 products extra; less than ordered: 0 with a message; longer pieces: the whole row again
+  const up = lines([row('91000001', 8, 10, '2026-12-08')], reg1)[0];
+  assert.deepEqual([up.st, up.n], ['gewijzigd', 3]);
+  assert.deepEqual([lines([row('91000001', 4, 10, '2026-12-08')], reg1)[0].n, lines([row('91000001', 4, 10, '2026-12-08')], reg1)[0].msg], [0, 'minder nodig dan besteld']);
+  assert.equal(lines([row('91000001', 5, 10, '2026-12-08', { qtyPer: 0.6 })], reg1)[0].n, 5);
+  assert.equal(commitOrder(reg1, [up], today)['91000001|0|10'].qty, 8);
+  // job gone from the export -> "vervallen"; pruned only after 26 weeks
+  const jobs3 = jobsFromBaq([H, wk1[1], wk1[2]]);
+  assert.deepEqual(goneKeys(jobs3, reg1), ['91000001|0|10']);
+  assert.deepEqual(Object.keys(pruneRegister(reg1, jobs3, '2027-03-01')).length, 3);
+  assert.deepEqual(Object.keys(pruneRegister(reg1, jobs3, '2027-06-10')), ['91000002|0|10', '91000003|1|10']);
+  // horizon, unplanned jobs, fixed qty
+  const [far, unf, fix] = lines([row('91000005', 1, 10, '2026-12-28'), row('91000006', 1, 10, '2026-12-08', { firm: 'False' }), row('91000007', 1, 10, '2026-12-08', { fixed: 'True' })], {});
+  assert.deepEqual([far.st, unf.st, fix.st, far.n + unf.n + fix.n], ['later', 'ongepland', 'vast', 0]);
+  assert.equal(lines([row('91000006', 1, 10, '2026-12-08', { firm: 'False' })], {}, { ...opts, unfirm: true })[0].n, 1);
+  // register file: export, wipe, read back -> same result; merge keeps the newest date per key
+  const back = mergeRegister({}, readRegister(registerFile(reg1, today)));
+  assert.deepEqual(lines(wk2, back).map(l => [l.st, l.n]), l2.map(l => [l.st, l.n]));
+  assert.equal(mergeRegister({ k: { date: '2026-12-10', qty: 9, mmPer: 1, part: '' } }, { k: { date: '2026-12-03', qty: 1, mmPer: 1, part: '' } }).k.qty, 9);
+  assert.throws(() => readRegister('{"x":1}'), /geen registerbestand/);
+  assert.deepEqual([isoWeek('2026-12-03'), isoWeek('2027-01-01')], [{ y: 2026, w: 49 }, { y: 2026, w: 53 }]);
 }
 
 // xlsx reader: a tiny workbook built in memory (deflated zip entries, shared + inline strings, gaps, entities)
